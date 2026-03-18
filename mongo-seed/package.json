@@ -1,0 +1,8 @@
+{
+  "name": "mongo-seed",
+  "version": "1.0.0",
+  "main": "seed.js",
+  "dependencies": {
+    "mongoose": "^7.5.0"
+  }
+}

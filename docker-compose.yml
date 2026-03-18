@@ -1,0 +1,130 @@
+version: "3.9"
+
+networks:
+  shop-network:
+    driver: bridge
+
+volumes:
+  mongo-data:
+
+services:
+  # ─────────────────────────────────────────
+  # MongoDB
+  # ─────────────────────────────────────────
+  mongo:
+    image: mongo
+    expose:
+      - "27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - shop-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ─────────────────────────────────────────
+  # Redis
+  # ─────────────────────────────────────────
+  redis:
+    image: redis:alpine
+    expose:
+      - "6379"
+    networks:
+      - shop-network
+
+  # ─────────────────────────────────────────
+  # DB Seeder — runs once, then exits
+  # Seeds the 'products' collection in MongoDB.
+  # Skips if products already exist (idempotent).
+  # ─────────────────────────────────────────
+  mongo-seed:
+    build: ./mongo-seed
+    env_file: .env
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - shop-network
+    restart: "no"
+
+  # ─────────────────────────────────────────
+  # Product Service – Node.js
+  # ─────────────────────────────────────────
+  product-service:
+    build: ./product-service
+    expose:
+      - "4001"
+    env_file: .env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mongo-seed:
+        condition: service_completed_successfully
+    networks:
+      - shop-network
+
+  # ─────────────────────────────────────────
+  # Order Service – Node.js + MongoDB
+  # ─────────────────────────────────────────
+  order-service:
+    build: ./order-service
+    expose:
+      - "4002"
+    env_file: .env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mongo-seed:
+        condition: service_completed_successfully
+    networks:
+      - shop-network
+
+  # ─────────────────────────────────────────
+  # Recommendation Service – Python + Flask
+  # ─────────────────────────────────────────
+  recommendation-service:
+    build: ./recommendation-service
+    expose:
+      - "4003"
+    env_file: .env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mongo-seed:
+        condition: service_completed_successfully
+    networks:
+      - shop-network
+
+  # ─────────────────────────────────────────
+  # API Gateway – Node.js / Express
+  # ─────────────────────────────────────────
+  api-gateway:
+    build: ./api-gateway
+    ports:
+      - "5000:5000"
+    env_file: .env
+    depends_on:
+      - product-service
+      - order-service
+      - recommendation-service
+    networks:
+      - shop-network
+
+  # ─────────────────────────────────────────
+  # Frontend – React (Vite)
+  # ─────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_GATEWAY_URL=http://localhost:5000
+    depends_on:
+      - api-gateway
+    networks:
+      - shop-network
+
